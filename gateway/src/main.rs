@@ -1,6 +1,9 @@
 mod modbus;
+mod sensors;
 
 use modbus::client::{connect, read_float};
+use sensors::measurement::Measurement;
+use std::time::SystemTime;
 use tokio::time::{interval, Duration};
 
 const MODBUS_ADDRESS: &str = "127.0.0.1:5020";
@@ -13,9 +16,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut client = connect(MODBUS_ADDRESS).await?;
 
     let sensors = [
-        ("Temperature", 100),
-        ("Pressure", 102),
-        ("Humidity", 104),
+        ("Temperature", 100, "°C"),
+        ("Pressure", 102, "bar"),
+        ("Humidity", 104, "%"),
     ];
 
     let mut ticker = interval(POLLING_INTERVAL);
@@ -25,9 +28,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
         println!("\n--- Industrial Device Measurements ---");
 
-        for (name, address) in sensors {
+        for (name, address, unit) in sensors {
             match read_float(&mut client, address).await {
-                Ok(value) => println!("{name}: {value:.2}"),
+                Ok(value) => {
+                    let measurement = Measurement {
+                        sensor: name.to_string(),
+                        value,
+                        unit: unit.to_string(),
+                        timestamp: SystemTime::now(),
+                    };
+
+                    println!("{measurement:?}");
+                }
                 Err(error) => eprintln!("Failed to read {name}: {error}"),
             }
         }
