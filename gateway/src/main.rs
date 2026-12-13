@@ -1,5 +1,6 @@
 mod modbus;
 mod sensors;
+mod database;
 
 use modbus::client::{connect, read_float};
 use sensors::measurement::Measurement;
@@ -12,6 +13,13 @@ const POLLING_INTERVAL: Duration = Duration::from_secs(2);
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt::init();
+
+
+    let pool = database::sqlite::connect().await?;
+
+    database::sqlite::initialize(&pool).await?;
+
+    tracing::info!("SQLite database initialized");
 
     let mut client = connect(MODBUS_ADDRESS).await?;
 
