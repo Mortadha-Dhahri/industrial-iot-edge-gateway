@@ -38,7 +38,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         timestamp: SystemTime::now(),
                     };
 
-                    println!("{measurement:?}");
+                    if measurement.is_valid() {
+                        println!("{measurement:?}");
+                    } else {
+                        eprintln!("Invalid measurement received from {}", measurement.sensor);
+                    }
                 }
                 Err(error) => eprintln!("Failed to read {name}: {error}"),
             }
