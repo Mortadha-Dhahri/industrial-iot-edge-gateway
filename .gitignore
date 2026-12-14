@@ -37,3 +37,8 @@ logs/
 *.tmp
 *.bak
 *.orig
+
+# SQLite
+*.db
+*.db-shm
+*.db-wal
