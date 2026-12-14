@@ -45,9 +45,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         unit: unit.to_string(),
                         timestamp: SystemTime::now(),
                     };
-
                     if measurement.is_valid() {
-                        println!("{measurement:?}");
+                        match database::sqlite::insert_measurement(&pool, &measurement).await {
+                            Ok(()) => println!("{measurement:?}"),
+                            Err(error) => {
+                                eprintln!(
+                                    "Failed to persist measurement from {}: {}",
+                                    measurement.sensor, error
+                                );
+                            }
+                        }
                     } else {
                         eprintln!("Invalid measurement received from {}", measurement.sensor);
                     }
