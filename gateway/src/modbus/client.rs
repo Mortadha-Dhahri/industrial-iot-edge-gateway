@@ -1,16 +1,14 @@
 use std::net::SocketAddr;
 
 use tokio_modbus::{
-    client::{tcp, Context},
-    prelude::*,
     Slave,
+    client::{Context, tcp},
+    prelude::*,
 };
 
 const DEVICE_ID: u8 = 1;
 
-pub async fn connect(
-    address: &str,
-) -> Result<Context, Box<dyn std::error::Error + Send + Sync>> {
+pub async fn connect(address: &str) -> Result<Context, Box<dyn std::error::Error + Send + Sync>> {
     let socket_addr: SocketAddr = address.parse()?;
 
     let client = tcp::connect_slave(socket_addr, Slave(DEVICE_ID)).await?;

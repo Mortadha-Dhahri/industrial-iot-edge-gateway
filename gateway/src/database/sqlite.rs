@@ -1,6 +1,6 @@
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use crate::sensors::measurement::Measurement;
 use chrono::{DateTime, SecondsFormat, Utc};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 
 pub async fn connect() -> Result<SqlitePool, sqlx::Error> {
     let options = SqliteConnectOptions::new()
@@ -34,7 +34,7 @@ pub async fn initialize(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 }
 
 /*for persisting one validated sensor measurement into
-    the SQLITE database */
+the SQLITE database */
 
 pub async fn insert_measurement(
     pool: &SqlitePool,
@@ -82,9 +82,7 @@ mod tests {
             timestamp: SystemTime::now(),
         };
 
-        insert_measurement(&pool, &measurement)
-            .await
-            .unwrap();
+        insert_measurement(&pool, &measurement).await.unwrap();
 
         let stored = sqlx::query_as::<_, (String, f64, String)>(
             "SELECT sensor, value, unit FROM measurements",

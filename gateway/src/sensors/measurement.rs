@@ -14,7 +14,6 @@ impl Measurement {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,6 @@
+mod database;
 mod modbus;
 mod sensors;
-mod database;
 
 use modbus::client::{connect, read_float};
 use sensors::measurement::Measurement;
@@ -14,9 +14,7 @@ const POLLING_INTERVAL: Duration = Duration::from_secs(2);
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt::init();
 
-
     let pool = database::sqlite::connect().await?;
-
     database::sqlite::initialize(&pool).await?;
 
     tracing::info!("SQLite database initialized");
@@ -32,35 +30,55 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut ticker = interval(POLLING_INTERVAL);
 
     loop {
-        ticker.tick().await;
+        tokio::select! {
+            signal = tokio::signal::ctrl_c() => {
+                match signal {
+                    Ok(()) => println!("Shutdown signal received"),
+                    Err(error) => eprintln!("Failed to listen for Ctrl+C: {error}"),
+                }
 
-        println!("\n--- Industrial Device Measurements ---");
+                break;
+            }
 
-        for (name, address, unit) in sensors {
-            match read_float(&mut client, address).await {
-                Ok(value) => {
-                    let measurement = Measurement {
-                        sensor: name.to_string(),
-                        value,
-                        unit: unit.to_string(),
-                        timestamp: SystemTime::now(),
-                    };
-                    if measurement.is_valid() {
-                        match database::sqlite::insert_measurement(&pool, &measurement).await {
-                            Ok(()) => println!("{measurement:?}"),
-                            Err(error) => {
+            _ = ticker.tick() => {
+                println!("\n--- Industrial Device Measurements ---");
+
+                for (name, address, unit) in sensors {
+                    match read_float(&mut client, address).await {
+                        Ok(value) => {
+                            let measurement = Measurement {
+                                sensor: name.to_string(),
+                                value,
+                                unit: unit.to_string(),
+                                timestamp: SystemTime::now(),
+                            };
+
+                            if measurement.is_valid() {
+                                match database::sqlite::insert_measurement(&pool, &measurement).await {
+                                    Ok(()) => println!("{measurement:?}"),
+                                    Err(error) => {
+                                        eprintln!(
+                                            "Failed to persist measurement from {}: {}",
+                                            measurement.sensor, error
+                                        );
+                                    }
+                                }
+                            } else {
                                 eprintln!(
-                                    "Failed to persist measurement from {}: {}",
-                                    measurement.sensor, error
+                                    "Invalid measurement received from {}",
+                                    measurement.sensor
                                 );
                             }
                         }
-                    } else {
-                        eprintln!("Invalid measurement received from {}", measurement.sensor);
+                        Err(error) => eprintln!("Failed to read {name}: {error}"),
                     }
                 }
-                Err(error) => eprintln!("Failed to read {name}: {error}"),
             }
         }
     }
+
+    pool.close().await;
+    tracing::info!("SQLite connection pool closed");
+
+    Ok(())
 }
