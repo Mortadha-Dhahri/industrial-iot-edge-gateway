@@ -1,8 +1,11 @@
 mod database;
 mod modbus;
+mod mqtt;
 mod sensors;
 
 use modbus::client::{connect, read_float};
+use mqtt::client::publish_measurement;
+use mqtt::client::{create_client, run_event_loop};
 use sensors::measurement::Measurement;
 use std::time::SystemTime;
 use tokio::time::{Duration, Instant, interval, sleep_until};
@@ -20,6 +23,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     tracing::info!("SQLite database initialized");
 
+    let (mqtt_client, event_loop) = create_client("industrial-iot-gateway", "127.0.0.1", 1883);
+
+    tokio::spawn(async move {
+        run_event_loop(event_loop).await;
+    });
+
+    tracing::info!("MQTT client initialized");
+
     let mut client = None;
 
     let sensors = [
@@ -33,101 +44,111 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     loop {
         tokio::select! {
-            signal = tokio::signal::ctrl_c() => {
-                match signal {
-                    Ok(()) => println!("Shutdown signal received"),
-                    Err(error) => eprintln!("Failed to listen for Ctrl+C: {error}"),
-                }
+                    signal = tokio::signal::ctrl_c() => {
+                        match signal {
+                            Ok(()) => println!("Shutdown signal received"),
+                            Err(error) => eprintln!("Failed to listen for Ctrl+C: {error}"),
+                        }
 
-                break;
+                        break;
+                    }
+
+                    _ = ticker.tick(), if client.is_some() => {
+                        println!("\n--- Industrial Device Measurements ---");
+
+                        let mut connection_lost = false;
+
+                        if let Some(modbus_client) = client.as_mut() {
+                            for (name, address, unit) in sensors {
+                                match read_float(modbus_client, address).await {
+                                    Ok(value) => {
+                                        let measurement = Measurement {
+                                            sensor: name.to_string(),
+                                            value,
+                                            unit: unit.to_string(),
+                                            timestamp: SystemTime::now(),
+                                        };
+
+                                        if measurement.is_valid() {
+                                            match database::sqlite::insert_measurement(
+                                                &pool,
+                                                &measurement,
+                                            ).await {
+                                                Ok(()) => {
+            println!("{measurement:?}");
+
+            if let Err(error) = publish_measurement(&mqtt_client, &measurement).await {
+                tracing::error!(
+                    "Failed to publish {} to MQTT: {}",
+                    measurement.sensor,
+                    error
+                );
             }
-
-            _ = ticker.tick(), if client.is_some() => {
-                println!("\n--- Industrial Device Measurements ---");
-
-                let mut connection_lost = false;
-
-                if let Some(modbus_client) = client.as_mut() {
-                    for (name, address, unit) in sensors {
-                        match read_float(modbus_client, address).await {
-                            Ok(value) => {
-                                let measurement = Measurement {
-                                    sensor: name.to_string(),
-                                    value,
-                                    unit: unit.to_string(),
-                                    timestamp: SystemTime::now(),
-                                };
-
-                                if measurement.is_valid() {
-                                    match database::sqlite::insert_measurement(
-                                        &pool,
-                                        &measurement,
-                                    ).await {
-                                        Ok(()) => println!("{measurement:?}"),
-                                        Err(error) => {
+        }
+                                                Err(error) => {
+                                                    eprintln!(
+                                                        "Failed to persist measurement from {}: {}",
+                                                        measurement.sensor,
+                                                        error
+                                                    );
+                                                }
+                                            }
+                                        } else {
                                             eprintln!(
-                                                "Failed to persist measurement from {}: {}",
-                                                measurement.sensor,
-                                                error
+                                                "Invalid measurement received from {}",
+                                                measurement.sensor
                                             );
                                         }
                                     }
-                                } else {
-                                    eprintln!(
-                                        "Invalid measurement received from {}",
-                                        measurement.sensor
-                                    );
+
+                                    Err(error) => {
+                                        tracing::error!(
+                                            "Modbus communication failed while reading {}: {}",
+                                            name,
+                                            error
+                                        );
+
+                                        connection_lost = true;
+                                        break;
+                                    }
                                 }
+                            }
+                        }
+
+                        if connection_lost {
+                            client = None;
+                            reconnect_at = Some(Instant::now() + RECONNECT_INTERVAL);
+
+                            tracing::warn!(
+                                "Modbus connection lost. Retrying in 5 seconds."
+                            );
+                        }
+                    }
+
+                    _ = sleep_until(
+                        reconnect_at.unwrap_or_else(Instant::now)
+                    ), if client.is_none() => {
+                        tracing::info!("Attempting to reconnect to Modbus device...");
+
+                        match connect(MODBUS_ADDRESS).await {
+                            Ok(new_client) => {
+                                client = Some(new_client);
+                                reconnect_at = None;
+
+                                tracing::info!("Modbus reconnection successful");
                             }
 
                             Err(error) => {
                                 tracing::error!(
-                                    "Modbus communication failed while reading {}: {}",
-                                    name,
+                                    "Reconnection failed: {}. Retrying in 5 seconds.",
                                     error
                                 );
 
-                                connection_lost = true;
-                                break;
+                                reconnect_at = Some(Instant::now() + RECONNECT_INTERVAL);
                             }
                         }
                     }
                 }
-
-                if connection_lost {
-                    client = None;
-                    reconnect_at = Some(Instant::now() + RECONNECT_INTERVAL);
-
-                    tracing::warn!(
-                        "Modbus connection lost. Retrying in 5 seconds."
-                    );
-                }
-            }
-
-            _ = sleep_until(
-                reconnect_at.unwrap_or_else(Instant::now)
-            ), if client.is_none() => {
-                tracing::info!("Attempting to reconnect to Modbus device...");
-
-                match connect(MODBUS_ADDRESS).await {
-                    Ok(new_client) => {
-                        client = Some(new_client);
-                        reconnect_at = None;
-
-                        tracing::info!("Modbus reconnection successful");
-                    }
-
-                    Err(error) => {
-                        tracing::error!(
-                            "Reconnection failed: {}. Retrying in 5 seconds.",
-                            error
-                        );
-
-                        reconnect_at = Some(Instant::now() + RECONNECT_INTERVAL);
-                    }
-                }
-            }
-        }
     }
 
     pool.close().await;
