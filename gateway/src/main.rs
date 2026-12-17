@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     tracing::info!("SQLite database initialized");
 
-    let mut client = Some(connect(MODBUS_ADDRESS).await?);
+    let mut client = None;
 
     let sensors = [
         ("Temperature", 100, "°C"),
@@ -29,7 +29,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     ];
 
     let mut ticker = interval(POLLING_INTERVAL);
-    let mut reconnect_at: Option<Instant> = None;
+    let mut reconnect_at: Option<Instant> = Some(Instant::now());
 
     loop {
         tokio::select! {
