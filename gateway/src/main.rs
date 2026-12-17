@@ -5,10 +5,11 @@ mod sensors;
 use modbus::client::{connect, read_float};
 use sensors::measurement::Measurement;
 use std::time::SystemTime;
-use tokio::time::{interval, Duration};
+use tokio::time::{Duration, Instant, interval, sleep_until};
 
 const MODBUS_ADDRESS: &str = "127.0.0.1:5020";
 const POLLING_INTERVAL: Duration = Duration::from_secs(2);
+const RECONNECT_INTERVAL: Duration = Duration::from_secs(5);
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -19,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     tracing::info!("SQLite database initialized");
 
-    let mut client = connect(MODBUS_ADDRESS).await?;
+    let mut client = Some(connect(MODBUS_ADDRESS).await?);
 
     let sensors = [
         ("Temperature", 100, "°C"),
@@ -28,6 +29,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     ];
 
     let mut ticker = interval(POLLING_INTERVAL);
+    let mut reconnect_at: Option<Instant> = None;
 
     loop {
         tokio::select! {
@@ -40,37 +42,88 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 break;
             }
 
-            _ = ticker.tick() => {
+            _ = ticker.tick(), if client.is_some() => {
                 println!("\n--- Industrial Device Measurements ---");
 
-                for (name, address, unit) in sensors {
-                    match read_float(&mut client, address).await {
-                        Ok(value) => {
-                            let measurement = Measurement {
-                                sensor: name.to_string(),
-                                value,
-                                unit: unit.to_string(),
-                                timestamp: SystemTime::now(),
-                            };
+                let mut connection_lost = false;
 
-                            if measurement.is_valid() {
-                                match database::sqlite::insert_measurement(&pool, &measurement).await {
-                                    Ok(()) => println!("{measurement:?}"),
-                                    Err(error) => {
-                                        eprintln!(
-                                            "Failed to persist measurement from {}: {}",
-                                            measurement.sensor, error
-                                        );
+                if let Some(modbus_client) = client.as_mut() {
+                    for (name, address, unit) in sensors {
+                        match read_float(modbus_client, address).await {
+                            Ok(value) => {
+                                let measurement = Measurement {
+                                    sensor: name.to_string(),
+                                    value,
+                                    unit: unit.to_string(),
+                                    timestamp: SystemTime::now(),
+                                };
+
+                                if measurement.is_valid() {
+                                    match database::sqlite::insert_measurement(
+                                        &pool,
+                                        &measurement,
+                                    ).await {
+                                        Ok(()) => println!("{measurement:?}"),
+                                        Err(error) => {
+                                            eprintln!(
+                                                "Failed to persist measurement from {}: {}",
+                                                measurement.sensor,
+                                                error
+                                            );
+                                        }
                                     }
+                                } else {
+                                    eprintln!(
+                                        "Invalid measurement received from {}",
+                                        measurement.sensor
+                                    );
                                 }
-                            } else {
-                                eprintln!(
-                                    "Invalid measurement received from {}",
-                                    measurement.sensor
+                            }
+
+                            Err(error) => {
+                                tracing::error!(
+                                    "Modbus communication failed while reading {}: {}",
+                                    name,
+                                    error
                                 );
+
+                                connection_lost = true;
+                                break;
                             }
                         }
-                        Err(error) => eprintln!("Failed to read {name}: {error}"),
+                    }
+                }
+
+                if connection_lost {
+                    client = None;
+                    reconnect_at = Some(Instant::now() + RECONNECT_INTERVAL);
+
+                    tracing::warn!(
+                        "Modbus connection lost. Retrying in 5 seconds."
+                    );
+                }
+            }
+
+            _ = sleep_until(
+                reconnect_at.unwrap_or_else(Instant::now)
+            ), if client.is_none() => {
+                tracing::info!("Attempting to reconnect to Modbus device...");
+
+                match connect(MODBUS_ADDRESS).await {
+                    Ok(new_client) => {
+                        client = Some(new_client);
+                        reconnect_at = None;
+
+                        tracing::info!("Modbus reconnection successful");
+                    }
+
+                    Err(error) => {
+                        tracing::error!(
+                            "Reconnection failed: {}. Retrying in 5 seconds.",
+                            error
+                        );
+
+                        reconnect_at = Some(Instant::now() + RECONNECT_INTERVAL);
                     }
                 }
             }
