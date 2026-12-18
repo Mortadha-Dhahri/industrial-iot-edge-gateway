@@ -1,0 +1,108 @@
+use opcua::{
+    crypto::SecurityPolicy,
+    server::ServerBuilder,
+    types::{DataValue, MessageSecurityMode, NodeId, Variant},
+};
+use tokio::{
+    net::TcpListener,
+    sync::mpsc,
+    time::{Duration, sleep},
+};
+
+use crate::sensors::measurement::Measurement;
+
+mod nodes;
+
+pub async fn run_server(mut receiver: mpsc::Receiver<Measurement>) -> Result<(), String> {
+    let user_tokens: &[&str] = &["ANONYMOUS"];
+
+    let (server, handle) = ServerBuilder::new()
+        .application_name("Industrial IoT Edge Gateway")
+        .application_uri("urn:industrial-iot:gateway")
+        .product_uri("urn:industrial-iot:gateway")
+        .host("127.0.0.1")
+        .port(4840)
+        .discovery_urls(vec!["opc.tcp://127.0.0.1:4840".to_string()])
+        .default_endpoint("local")
+        .add_endpoint(
+            "local",
+            (
+                "/",
+                SecurityPolicy::None,
+                MessageSecurityMode::None,
+                user_tokens,
+            ),
+        )
+        .with_node_manager(nodes::sensor_node_manager())
+        .build()?;
+
+    let listener = TcpListener::bind("127.0.0.1:4840")
+        .await
+        .map_err(|error| error.to_string())?;
+
+    tracing::info!("OPC UA server listening on opc.tcp://127.0.0.1:4840");
+
+    let server_future = server.run_with(listener);
+    tokio::pin!(server_future);
+
+    // Wait until run_with() has initialized the node managers.
+    let manager = loop {
+        if let Some(manager) = handle
+            .node_managers()
+            .get_of_type::<nodes::GatewayNodeManager>()
+        {
+            break manager;
+        }
+
+        tokio::select! {
+            result = &mut server_future => return result,
+            _ = sleep(Duration::from_millis(10)) => {}
+        }
+    };
+
+    let namespace_index = handle
+        .get_namespace_index("urn:industrial-iot:gateway:sensors")
+        .ok_or_else(|| "OPC UA sensor namespace not found".to_string())?;
+
+    tracing::info!("OPC UA sensor nodes initialized");
+
+    loop {
+        tokio::select! {
+            result = &mut server_future => return result,
+
+            measurement = receiver.recv() => {
+                let Some(measurement) = measurement else {
+                    return server_future.await;
+                };
+
+                let node_id = NodeId::new(
+                    namespace_index,
+                    measurement.sensor.as_str(),
+                );
+
+                let value = DataValue::new_now(
+                    Variant::Float(measurement.value),
+                );
+
+                if let Err(status) = manager.set_value(
+                    handle.subscriptions(),
+                    &node_id,
+                    None,
+                    value,
+                ) {
+                    tracing::error!(
+                        "Failed to update OPC UA node {}: {:?}",
+                        measurement.sensor,
+                        status
+                    );
+                } else {
+                    tracing::debug!(
+                        "Updated OPC UA node {}: {}",
+                        measurement.sensor,
+                        measurement.value
+                    );
+                }
+            }
+        }
+    }
+}

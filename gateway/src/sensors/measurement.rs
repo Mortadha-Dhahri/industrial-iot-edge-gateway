@@ -3,6 +3,7 @@ use serde::Serialize;
 use std::time::SystemTime;
 
 #[derive(Debug, Serialize)]
+#[derive(Clone)]
 pub struct Measurement {
     pub sensor: String,
     pub value: f32,

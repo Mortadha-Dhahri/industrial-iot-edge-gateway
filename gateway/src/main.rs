@@ -1,7 +1,9 @@
 mod database;
 mod modbus;
 mod mqtt;
+mod opcua;
 mod sensors;
+use tokio::sync::mpsc;
 
 use modbus::client::{connect, read_float};
 use mqtt::client::publish_measurement;
@@ -39,6 +41,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         ("Humidity", 104, "%"),
     ];
 
+    let (opcua_tx, opcua_rx) = mpsc::channel::<Measurement>(100);
+
+    let opcua_task = tokio::spawn(async move {
+        if let Err(error) = opcua::run_server(opcua_rx).await {
+            tracing::error!("OPC UA server failed: {}", error);
+        }
+    });
+
     let mut ticker = interval(POLLING_INTERVAL);
     let mut reconnect_at: Option<Instant> = Some(Instant::now());
 
@@ -70,6 +80,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                         };
 
                                         if measurement.is_valid() {
+                                            if let Err(error) = opcua_tx.send(measurement.clone()).await {
+                                                tracing::error!(
+                                                    "Failed to send {} measurement to OPC UA: {}",
+                                                    measurement.sensor,
+                                                    error
+                                                );
+                                            }
                                             match database::sqlite::insert_measurement(
                                                 &pool,
                                                 &measurement,
@@ -153,6 +170,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     pool.close().await;
     tracing::info!("SQLite connection pool closed");
-
+    opcua_task.abort();
     Ok(())
 }
