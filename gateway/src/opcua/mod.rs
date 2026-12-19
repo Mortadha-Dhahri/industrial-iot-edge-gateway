@@ -5,7 +5,7 @@ use opcua::{
 };
 use tokio::{
     net::TcpListener,
-    sync::mpsc,
+    sync::broadcast,
     time::{Duration, sleep},
 };
 
@@ -13,7 +13,9 @@ use crate::sensors::measurement::Measurement;
 
 mod nodes;
 
-pub async fn run_server(mut receiver: mpsc::Receiver<Measurement>) -> Result<(), String> {
+pub async fn run_server(
+    mut receiver: broadcast::Receiver<Measurement>,
+) -> Result<(), String> {
     let user_tokens: &[&str] = &["ANONYMOUS"];
 
     let (server, handle) = ServerBuilder::new()
@@ -71,9 +73,16 @@ pub async fn run_server(mut receiver: mpsc::Receiver<Measurement>) -> Result<(),
             result = &mut server_future => return result,
 
             measurement = receiver.recv() => {
-                let Some(measurement) = measurement else {
+            let measurement = match measurement {
+                Ok(measurement) => measurement,
+                Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                    tracing::warn!("OPC UA receiver lagged; skipped {} measurements", skipped);
+                    continue;
+                }
+                Err(broadcast::error::RecvError::Closed) => {
                     return server_future.await;
-                };
+                }
+            };
 
                 let node_id = NodeId::new(
                     namespace_index,

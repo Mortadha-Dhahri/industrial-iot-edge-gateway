@@ -3,7 +3,6 @@ mod modbus;
 mod mqtt;
 mod opcua;
 mod sensors;
-use tokio::sync::mpsc;
 
 use modbus::client::{connect, read_float};
 use mqtt::client::publish_measurement;
@@ -41,25 +40,63 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         ("Humidity", 104, "%"),
     ];
 
-    let (opcua_tx, opcua_rx) = mpsc::channel::<Measurement>(100);
+    let (opcua_tx, _) = tokio::sync::broadcast::channel::<Measurement>(100);
+
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+
+    let opcua_server_tx = opcua_tx.clone();
+    let mut shutdown_rx = shutdown_rx;
 
     let opcua_task = tokio::spawn(async move {
-        if let Err(error) = opcua::run_server(opcua_rx).await {
-            tracing::error!("OPC UA server failed: {}", error);
+        loop {
+            if *shutdown_rx.borrow() {
+                break;
+            }
+
+            tracing::info!("Starting OPC UA server...");
+
+            let server_result = tokio::select! {
+                result = opcua::run_server(opcua_server_tx.subscribe()) => {
+                    Some(result)
+                }
+
+                _ = shutdown_rx.changed() => {
+                    None
+                }
+            };
+
+            let Some(result) = server_result else {
+                break;
+            };
+
+            match result {
+                Ok(()) => tracing::warn!("OPC UA server stopped"),
+                Err(error) => tracing::error!("OPC UA server failed: {}", error),
+            }
+
+            tracing::warn!("Restarting OPC UA server in 5 seconds...");
+
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+
+                _ = shutdown_rx.changed() => {
+                    break;
+                }
+            }
         }
+
+        tracing::info!("OPC UA supervisor stopped");
     });
+
 
     let mut ticker = interval(POLLING_INTERVAL);
     let mut reconnect_at: Option<Instant> = Some(Instant::now());
 
     loop {
         tokio::select! {
-                    signal = tokio::signal::ctrl_c() => {
-                        match signal {
-                            Ok(()) => println!("Shutdown signal received"),
-                            Err(error) => eprintln!("Failed to listen for Ctrl+C: {error}"),
-                        }
-
+                    _ = tokio::signal::ctrl_c() => {
+                        println!("Shutdown signal received");
+                        let _ = shutdown_tx.send(true);
                         break;
                     }
 
@@ -80,7 +117,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                         };
 
                                         if measurement.is_valid() {
-                                            if let Err(error) = opcua_tx.send(measurement.clone()).await {
+                                            if let Err(error) = opcua_tx.send(measurement.clone()){
                                                 tracing::error!(
                                                     "Failed to send {} measurement to OPC UA: {}",
                                                     measurement.sensor,
@@ -170,6 +207,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     pool.close().await;
     tracing::info!("SQLite connection pool closed");
-    opcua_task.abort();
+    opcua_task.await?;
     Ok(())
 }
