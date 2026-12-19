@@ -1,5 +1,13 @@
 import asyncio
+from datetime import datetime
+
 from asyncua import Client
+
+
+class SensorSubscriptionHandler:
+    def datachange_notification(self, node, value, data):
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        print(f"[{timestamp}] {node}: {value}")
 
 
 async def main():
@@ -12,19 +20,34 @@ async def main():
         namespace_index = await client.get_namespace_index(namespace_uri)
 
         sensors = ["Temperature", "Pressure", "Humidity"]
-        nodes = {
-            sensor: client.get_node(f"ns={namespace_index};s={sensor}")
+
+        nodes = [
+            client.get_node(f"ns={namespace_index};s={sensor}")
             for sensor in sensors
-        }
+        ]
 
-        while True:
-            print("\n--- Live OPC UA Measurements ---")
+        handler = SensorSubscriptionHandler()
 
-            for sensor, node in nodes.items():
-                value = await node.read_value()
-                print(f"{sensor}: {value}")
+        subscription = await client.create_subscription(
+            250,
+            handler,
+        )
 
-            await asyncio.sleep(2)
+        handles = await subscription.subscribe_data_change(
+            nodes,
+            queuesize=10,
+            sampling_interval=250,
+        )
+
+        print(f"Subscribed to sensors: {sensors}")
+        print(f"Monitored item handles: {handles}")
+        print("Waiting for data-change notifications... (Ctrl+C to stop)")
+
+        try:
+            while True:
+                await asyncio.sleep(1)
+        finally:
+            await subscription.delete()
 
 
 if __name__ == "__main__":
