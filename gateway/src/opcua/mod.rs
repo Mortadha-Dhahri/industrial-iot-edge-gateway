@@ -49,22 +49,26 @@ pub async fn run_server(
 
     // Wait until run_with() has initialized the node managers.
     let manager = loop {
+        tokio::select! {
+            biased;
+
+            result = &mut server_future => return result,
+
+            _ = sleep(Duration::from_millis(10)) => {}
+        }
+
         if let Some(manager) = handle
             .node_managers()
             .get_of_type::<nodes::GatewayNodeManager>()
         {
             break manager;
         }
-
-        tokio::select! {
-            result = &mut server_future => return result,
-            _ = sleep(Duration::from_millis(10)) => {}
-        }
     };
 
     let namespace_index = handle
         .get_namespace_index("urn:industrial-iot:gateway:sensors")
         .ok_or_else(|| "OPC UA sensor namespace not found".to_string())?;
+    tracing::info!("OPC UA sensor namespace index: {}", namespace_index);
 
     tracing::info!("OPC UA sensor nodes initialized");
 
@@ -92,6 +96,7 @@ pub async fn run_server(
                 let value = DataValue::new_now(
                     Variant::Float(measurement.value),
                 );
+                tracing::info!("Updating OPC UA node: {}", node_id);
 
                 if let Err(status) = manager.set_value(
                     handle.subscriptions(),

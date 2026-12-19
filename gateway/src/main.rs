@@ -46,7 +46,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let opcua_server_tx = opcua_tx.clone();
     let mut shutdown_rx = shutdown_rx;
-
+    tracing::info!("tracing debug msg");
     let opcua_task = tokio::spawn(async move {
         loop {
             if *shutdown_rx.borrow() {
@@ -54,6 +54,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
 
             tracing::info!("Starting OPC UA server...");
+            tracing::info!("OPC UA supervisor: invoking run_server()");
 
             let server_result = tokio::select! {
                 result = opcua::run_server(opcua_server_tx.subscribe()) => {
