@@ -3,10 +3,11 @@ use opcua::{
     server::ServerBuilder,
     types::{DataValue, MessageSecurityMode, NodeId, Variant},
 };
+
 use tokio::{
     net::TcpListener,
     sync::broadcast,
-    time::{Duration, sleep},
+    time::{sleep, Duration},
 };
 
 use crate::sensors::measurement::Measurement;
@@ -15,7 +16,6 @@ mod nodes;
 
 pub async fn run_server(
     mut receiver: broadcast::Receiver<Measurement>,
-    cancel_rx: Option<tokio::sync::oneshot::Receiver<()>>,
 ) -> Result<(), String> {
     let user_tokens: &[&str] = &["ANONYMOUS"];
 
@@ -73,27 +73,9 @@ pub async fn run_server(
     tracing::info!("OPC UA sensor namespace index: {}", namespace_index);
     tracing::info!("OPC UA sensor nodes initialized");
 
-    // The test cancellation receiver is used only for the first server run.
-    let cancel_future = async move {
-        match cancel_rx {
-            Some(rx) => {
-                let _ = rx.await;
-            }
-            None => std::future::pending::<()>().await,
-        }
-    };
-
-    tokio::pin!(cancel_future);
-
     loop {
         tokio::select! {
             result = &mut server_future => return result,
-
-            _ = &mut cancel_future => {
-                tracing::warn!("OPC UA test cancellation requested");
-                handle.cancel();
-                return server_future.await;
-            }
 
             measurement = receiver.recv() => {
                 let measurement = match measurement {

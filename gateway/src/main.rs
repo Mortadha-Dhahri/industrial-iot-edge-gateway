@@ -43,35 +43,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (opcua_tx, _) = tokio::sync::broadcast::channel::<Measurement>(100);
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-    let (test_cancel_tx, test_cancel_rx) = tokio::sync::oneshot::channel::<()>();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(20)).await;
 
-        tracing::warn!("Triggering OPC UA server recovery test...");
-        let _ = test_cancel_tx.send(());
-    });
 
     let opcua_server_tx = opcua_tx.clone();
     let mut shutdown_rx = shutdown_rx;
 
     let opcua_task = tokio::spawn(async move {
-        let mut test_cancel_rx = Some(test_cancel_rx);
+
         loop {
             if *shutdown_rx.borrow() {
                 break;
             }
 
             tracing::info!("Starting OPC UA server...");
-            tracing::info!("OPC UA supervisor: invoking run_server()");
-
-            let cancel_rx = test_cancel_rx.take();
 
             let server_result = tokio::select! {
-                
-                result = opcua::run_server(
-                    opcua_server_tx.subscribe(),
-                    cancel_rx
-                ) => {
+                result = opcua::run_server(opcua_server_tx.subscribe()) => {
                     Some(result)
                 }
 
@@ -79,7 +66,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     None
                 }
             };
-            tracing::warn!("OPC UA supervisor: run_server() returned");
 
             let Some(result) = server_result else {
                 break;
@@ -91,7 +77,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
 
             tracing::warn!("Restarting OPC UA server in 5 seconds...");
-            tracing::warn!("OPC UA supervisor: entering restart delay");
+
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(5)) => {}
 
