@@ -15,6 +15,7 @@ mod nodes;
 
 pub async fn run_server(
     mut receiver: broadcast::Receiver<Measurement>,
+    cancel_rx: Option<tokio::sync::oneshot::Receiver<()>>,
 ) -> Result<(), String> {
     let user_tokens: &[&str] = &["ANONYMOUS"];
 
@@ -68,25 +69,48 @@ pub async fn run_server(
     let namespace_index = handle
         .get_namespace_index("urn:industrial-iot:gateway:sensors")
         .ok_or_else(|| "OPC UA sensor namespace not found".to_string())?;
-    tracing::info!("OPC UA sensor namespace index: {}", namespace_index);
 
+    tracing::info!("OPC UA sensor namespace index: {}", namespace_index);
     tracing::info!("OPC UA sensor nodes initialized");
+
+    // The test cancellation receiver is used only for the first server run.
+    let cancel_future = async move {
+        match cancel_rx {
+            Some(rx) => {
+                let _ = rx.await;
+            }
+            None => std::future::pending::<()>().await,
+        }
+    };
+
+    tokio::pin!(cancel_future);
 
     loop {
         tokio::select! {
             result = &mut server_future => return result,
 
+            _ = &mut cancel_future => {
+                tracing::warn!("OPC UA test cancellation requested");
+                handle.cancel();
+                return server_future.await;
+            }
+
             measurement = receiver.recv() => {
-            let measurement = match measurement {
-                Ok(measurement) => measurement,
-                Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                    tracing::warn!("OPC UA receiver lagged; skipped {} measurements", skipped);
-                    continue;
-                }
-                Err(broadcast::error::RecvError::Closed) => {
-                    return server_future.await;
-                }
-            };
+                let measurement = match measurement {
+                    Ok(measurement) => measurement,
+
+                    Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                        tracing::warn!(
+                            "OPC UA receiver lagged; skipped {} measurements",
+                            skipped
+                        );
+                        continue;
+                    }
+
+                    Err(broadcast::error::RecvError::Closed) => {
+                        return server_future.await;
+                    }
+                };
 
                 let node_id = NodeId::new(
                     namespace_index,
@@ -96,7 +120,8 @@ pub async fn run_server(
                 let value = DataValue::new_now(
                     Variant::Float(measurement.value),
                 );
-                tracing::info!("Updating OPC UA node: {}", node_id);
+
+                tracing::debug!("Updating OPC UA node: {}", node_id);
 
                 if let Err(status) = manager.set_value(
                     handle.subscriptions(),
