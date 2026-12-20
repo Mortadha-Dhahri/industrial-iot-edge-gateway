@@ -39,7 +39,7 @@ pub async fn run_server(
         .with_node_manager(nodes::sensor_node_manager())
         .build()?;
 
-    let listener = TcpListener::bind("127.0.0.1:4840")
+    let listener = TcpListener::bind("0.0.0.0:4840")
         .await
         .map_err(|error| error.to_string())?;
 
