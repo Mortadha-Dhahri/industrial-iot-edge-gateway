@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 tokio = { version = "1", features = ["full"] }
 tokio-modbus = { version = "0.17", default-features = false, features = ["tcp"] }
-async-opcua = { version = "0.19", default-features = false, features = ["server"] }
+async-opcua = { version = "0.19", default-features = false, features = ["server", "client"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 thiserror = "2"

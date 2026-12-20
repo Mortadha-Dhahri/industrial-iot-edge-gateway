@@ -11,15 +11,10 @@ COPY Cargo.toml Cargo.lock ./
 
 COPY src ./src
 
-RUN cargo build --release
+RUN cargo build --release --bin gateway --bin opcua-healthcheck
 
 FROM debian:bookworm-slim
 
-RUN apt-get update && apt-get install -y \
-    ca-certificates \
-    libssl3 \
-    netcat-openbsd \
-    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
@@ -32,7 +27,9 @@ ENV RUST_LOG=info
 
 EXPOSE 4840
 
-HEALTHCHECK --interval=10s --timeout=3s --retries=3 --start-period=15s \
-    CMD nc -z 127.0.0.1 4840 || exit 1
+COPY --from=builder /app/target/release/opcua-healthcheck /usr/local/bin/opcua-healthcheck
+
+HEALTHCHECK --interval=15s --timeout=5s --retries=3 --start-period=20s \
+    CMD ["opcua-healthcheck"]
 
 CMD ["gateway"]
