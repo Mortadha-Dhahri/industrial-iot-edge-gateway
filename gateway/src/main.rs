@@ -19,12 +19,22 @@ const RECONNECT_INTERVAL: Duration = Duration::from_secs(5);
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt::init();
 
+    let modbus_address = std::env::var("MODBUS_ADDRESS")
+    .unwrap_or_else(|_| MODBUS_ADDRESS.to_string());
+
+    let mqtt_host = std::env::var("MQTT_HOST")
+        .unwrap_or_else(|_| "127.0.0.1".to_string());
+
+    let mqtt_port = std::env::var("MQTT_PORT")
+        .unwrap_or_else(|_| "1883".to_string())
+        .parse::<u16>()?;
+
     let pool = database::sqlite::connect().await?;
     database::sqlite::initialize(&pool).await?;
 
     tracing::info!("SQLite database initialized");
 
-    let (mqtt_client, event_loop) = create_client("industrial-iot-gateway", "127.0.0.1", 1883);
+    let (mqtt_client, event_loop) = create_client("industrial-iot-gateway", &mqtt_host, mqtt_port);
 
     tokio::spawn(async move {
         run_event_loop(event_loop).await;
@@ -185,7 +195,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     ), if client.is_none() => {
                         tracing::info!("Attempting to reconnect to Modbus device...");
 
-                        match connect(MODBUS_ADDRESS).await {
+                        match connect(&modbus_address).await {
                             Ok(new_client) => {
                                 client = Some(new_client);
                                 reconnect_at = None;
