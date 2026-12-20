@@ -39,12 +39,9 @@ async fn check_opcua() -> Result<(), Box<dyn std::error::Error>> {
 
     let event_loop_handle = event_loop.spawn();
 
-    let connected = tokio::time::timeout(
-        Duration::from_secs(3),
-        session.wait_for_connection(),
-    )
-    .await
-    .unwrap_or(false);
+    let connected = tokio::time::timeout(Duration::from_secs(3), session.wait_for_connection())
+        .await
+        .unwrap_or(false);
 
     if !connected {
         event_loop_handle.abort();

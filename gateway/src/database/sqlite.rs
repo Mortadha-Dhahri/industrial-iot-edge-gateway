@@ -3,8 +3,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 
 pub async fn connect() -> Result<SqlitePool, sqlx::Error> {
-    let database_path = std::env::var("DATABASE_PATH")
-        .unwrap_or_else(|_| "gateway.db".to_string());
+    let database_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| "gateway.db".to_string());
 
     let options = SqliteConnectOptions::new()
         .filename(database_path)

@@ -41,6 +41,7 @@ services:
       RUST_LOG: info
     ports:
       - "127.0.0.1:4840:4840"
+      - "127.0.0.1:9000:9000"
     volumes:
       - gateway_data:/data
 

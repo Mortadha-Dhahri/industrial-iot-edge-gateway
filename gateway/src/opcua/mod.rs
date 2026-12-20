@@ -7,16 +7,14 @@ use opcua::{
 use tokio::{
     net::TcpListener,
     sync::broadcast,
-    time::{sleep, Duration},
+    time::{Duration, sleep},
 };
 
 use crate::sensors::measurement::Measurement;
 
 mod nodes;
 
-pub async fn run_server(
-    mut receiver: broadcast::Receiver<Measurement>,
-) -> Result<(), String> {
+pub async fn run_server(mut receiver: broadcast::Receiver<Measurement>) -> Result<(), String> {
     let user_tokens: &[&str] = &["ANONYMOUS"];
 
     let (server, handle) = ServerBuilder::new()
