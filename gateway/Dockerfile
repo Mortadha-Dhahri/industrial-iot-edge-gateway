@@ -18,6 +18,7 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y \
     ca-certificates \
     libssl3 \
+    netcat-openbsd \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -30,5 +31,8 @@ ENV DATABASE_PATH=/data/gateway.db
 ENV RUST_LOG=info
 
 EXPOSE 4840
+
+HEALTHCHECK --interval=10s --timeout=3s --retries=3 --start-period=15s \
+    CMD nc -z 127.0.0.1 4840 || exit 1
 
 CMD ["gateway"]

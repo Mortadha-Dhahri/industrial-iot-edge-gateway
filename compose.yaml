@@ -8,6 +8,12 @@ services:
     volumes:
       - ./infrastructure/mqtt/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - mqtt_data:/mosquitto/data
+    healthcheck:
+      test: ["CMD", "mosquitto_sub", "-h", "localhost", "-t", "$$SYS/#", "-C", "1", "-W", "3"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   simulator:
     build:
@@ -23,8 +29,10 @@ services:
     container_name: industrial-iot-gateway
     restart: unless-stopped
     depends_on:
-      - mosquitto
-      - simulator
+      mosquitto:
+        condition: service_healthy
+      simulator:
+        condition: service_healthy
     environment:
       MODBUS_ADDRESS: simulator:5020
       MQTT_HOST: mosquitto
