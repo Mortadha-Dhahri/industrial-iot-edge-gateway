@@ -10,6 +10,7 @@ use mqtt::client::{create_client, run_event_loop};
 use sensors::measurement::Measurement;
 use std::time::SystemTime;
 use tokio::time::{Duration, Instant, interval, sleep_until};
+use tracing_subscriber::{EnvFilter, fmt};
 
 const MODBUS_ADDRESS: &str = "127.0.0.1:5020";
 const POLLING_INTERVAL: Duration = Duration::from_secs(2);
@@ -17,7 +18,14 @@ const RECONNECT_INTERVAL: Duration = Duration::from_secs(5);
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    tracing_subscriber::fmt::init();
+
+    tracing_subscriber::fmt()
+    .json()
+    .with_env_filter(
+        EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| EnvFilter::new("info")),
+    )
+    .init();
 
     let modbus_address = std::env::var("MODBUS_ADDRESS")
     .unwrap_or_else(|_| MODBUS_ADDRESS.to_string());
@@ -106,13 +114,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     loop {
         tokio::select! {
                     _ = tokio::signal::ctrl_c() => {
-                        println!("Shutdown signal received");
+                        tracing::info!("Shutdown signal received");
                         let _ = shutdown_tx.send(true);
                         break;
                     }
 
                     _ = ticker.tick(), if client.is_some() => {
-                        println!("\n--- Industrial Device Measurements ---");
+                        
 
                         let mut connection_lost = false;
 
@@ -140,7 +148,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                                 &measurement,
                                             ).await {
                                                 Ok(()) => {
-            println!("{measurement:?}");
+            tracing::info!(
+            sensor = %measurement.sensor,
+            value = measurement.value,
+            unit = %measurement.unit,
+            "Measurement received"
+        );
 
             if let Err(error) = publish_measurement(&mqtt_client, &measurement).await {
                 tracing::error!(
@@ -151,17 +164,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
         }
                                                 Err(error) => {
-                                                    eprintln!(
-                                                        "Failed to persist measurement from {}: {}",
-                                                        measurement.sensor,
-                                                        error
+                                                    tracing::error!(
+                                                        sensor = %measurement.sensor,
+                                                        error = %error,
+                                                        "Failed to persist measurement"
                                                     );
-                                                }
+                                                    }
                                             }
                                         } else {
-                                            eprintln!(
-                                                "Invalid measurement received from {}",
-                                                measurement.sensor
+                                            tracing::warn!(
+                                                sensor = %measurement.sensor,
+                                                "Invalid measurement received"
                                             );
                                         }
                                     }
