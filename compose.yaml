@@ -57,6 +57,28 @@ services:
       - prometheus_data:/prometheus
     depends_on:
       - gateway
+      - alertmanager
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    container_name: industrial-iot-alertmanager
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./infrastructure/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+    depends_on:
+      - discord-relay
+
+  discord-relay:
+    build:
+      context: ./infrastructure/alertmanager/discord-relay
+    container_name: industrial-iot-discord-relay
+    restart: unless-stopped
+    env_file:
+      - .env
 
   grafana:
     image: grafana/grafana:latest
