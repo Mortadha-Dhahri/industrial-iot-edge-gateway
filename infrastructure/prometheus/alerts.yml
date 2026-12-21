@@ -1,0 +1,32 @@
+groups:
+  - name: industrial-iot-alerts
+    rules:
+      - alert: GatewayDown
+        expr: up{job="industrial-iot-gateway"} == 0
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Industrial IoT Gateway is down"
+          description: "Prometheus cannot scrape the gateway metrics endpoint."
+
+      - alert: NoMeasurements
+        expr: |
+          absent_over_time(gateway_measurements_total[1m])
+          or
+          increase(gateway_measurements_total[1m]) == 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "No new sensor measurements"
+          description: "The gateway has not recorded measurements during the last minute."
+
+      - alert: HighTemperature
+        expr: gateway_measurement_value{sensor="Temperature"} > 80
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "High temperature detected"
+          description: "Temperature has exceeded 80 °C for 30 seconds."
