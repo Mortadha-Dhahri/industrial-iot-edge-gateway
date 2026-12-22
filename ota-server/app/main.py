@@ -2,6 +2,7 @@ import hashlib
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
 
 from app.models import FirmwareManifest
 from app.signing import sign_manifest
@@ -93,3 +94,22 @@ def check_for_update(
         "update_available": True,
         "manifest": manifest.model_dump(),
     }
+
+@app.get("/firmware/{filename}")
+def download_firmware(filename: str):
+    if not filename.endswith(".bin") or "/" in filename or "\\" in filename:
+        raise HTTPException(status_code=400, detail="Invalid firmware filename")
+
+    firmware_path = (FIRMWARE_DIR / filename).resolve()
+
+    if firmware_path.parent != FIRMWARE_DIR.resolve():
+        raise HTTPException(status_code=400, detail="Invalid firmware path")
+
+    if not firmware_path.is_file():
+        raise HTTPException(status_code=404, detail="Firmware package not found")
+
+    return FileResponse(
+        path=firmware_path,
+        media_type="application/octet-stream",
+        filename=filename,
+    )
