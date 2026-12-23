@@ -30,4 +30,25 @@ impl OtaClient {
 
         response.json::<UpdateResponse>().await
     }
+    pub async fn download_firmware(
+        &self,
+        firmware_url: &str,
+    ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        if !firmware_url.starts_with("/firmware/")
+            || firmware_url.contains("..")
+            || firmware_url.contains('\\')
+            || firmware_url.contains('?')
+            || firmware_url.contains('#')
+        {
+            return Err("Invalid firmware download URL".into());
+        }
+        if !firmware_url.ends_with(".bin") {
+            return Err("Invalid firmware file extension".into());
+        }
+        let url = format!("{}{}", self.server_url, firmware_url);
+
+        let response = self.http.get(url).send().await?.error_for_status()?;
+
+        Ok(response.bytes().await?.to_vec())
+    }
 }
