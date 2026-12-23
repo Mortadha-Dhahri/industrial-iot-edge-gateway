@@ -46,3 +46,7 @@ ota-server/keys/
 
 # OTA runtime firmware updates
 ota-agent/device/slots/B/*
+
+# Robot Framework demo automation
+demos/robot/.venv/
+demos/robot/results/
