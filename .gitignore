@@ -42,3 +42,7 @@ logs/
 *.db
 *.db-shm
 *.db-wal
+ota-server/keys/
+
+# OTA runtime firmware updates
+ota-agent/device/slots/B/*
