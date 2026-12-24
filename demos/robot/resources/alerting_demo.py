@@ -126,6 +126,68 @@ def wait_prometheus_clear(timeout):
 
     raise TimeoutError("HighTemperature remained firing after temperature reset")
 
+def wait_gateway_down(timeout):
+    deadline = time.monotonic() + timeout
+
+    while time.monotonic() < deadline:
+        result = get_json(f"{PROMETHEUS}/api/v1/alerts")
+
+        for alert in result["data"]["alerts"]:
+            if (
+                alert["labels"].get("alertname") == "GatewayDown"
+                and alert["state"] == "firing"
+            ):
+                print("PASS: Prometheus GatewayDown alert is FIRING")
+                print(json.dumps(alert, indent=2))
+                return
+
+        print("Waiting for Prometheus GatewayDown alert...")
+        time.sleep(3)
+
+    raise TimeoutError("GatewayDown did not enter FIRING state")
+
+
+def wait_gateway_alertmanager(timeout):
+    deadline = time.monotonic() + timeout
+
+    while time.monotonic() < deadline:
+        alerts = get_json(f"{ALERTMANAGER}/api/v2/alerts")
+
+        for alert in alerts:
+            if alert["labels"].get("alertname") == "GatewayDown":
+                print("PASS: Alertmanager received GatewayDown")
+                print(json.dumps(alert, indent=2))
+                return
+
+        print("Waiting for Alertmanager to receive GatewayDown...")
+        time.sleep(3)
+
+    raise TimeoutError("Alertmanager did not receive GatewayDown")
+
+
+def wait_gateway_resolved(timeout):
+    deadline = time.monotonic() + timeout
+
+    while time.monotonic() < deadline:
+        result = get_json(f"{PROMETHEUS}/api/v1/alerts")
+
+        firing = [
+            alert
+            for alert in result["data"]["alerts"]
+            if (
+                alert["labels"].get("alertname") == "GatewayDown"
+                and alert["state"] == "firing"
+            )
+        ]
+
+        if not firing:
+            print("PASS: Prometheus GatewayDown alert is no longer firing")
+            return
+
+        print("Waiting for GatewayDown to resolve...")
+        time.sleep(3)
+
+    raise TimeoutError("GatewayDown remained firing after gateway recovery")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -146,6 +208,15 @@ def main():
     clear_parser = subparsers.add_parser("wait-resolved")
     clear_parser.add_argument("--timeout", type=int, default=60)
 
+    gateway_down_parser = subparsers.add_parser("wait-gateway-down")
+    gateway_down_parser.add_argument("--timeout", type=int, default=60)
+
+    gateway_manager_parser = subparsers.add_parser("wait-gateway-alertmanager")
+    gateway_manager_parser.add_argument("--timeout", type=int, default=60)
+
+    gateway_resolved_parser = subparsers.add_parser("wait-gateway-resolved")
+    gateway_resolved_parser.add_argument("--timeout", type=int, default=60)
+
     args = parser.parse_args()
 
     try:
@@ -159,6 +230,12 @@ def main():
             wait_alertmanager(args.timeout)
         elif args.action == "wait-resolved":
             wait_prometheus_clear(args.timeout)
+        elif args.action == "wait-gateway-down":
+            wait_gateway_down(args.timeout)
+        elif args.action == "wait-gateway-alertmanager":
+            wait_gateway_alertmanager(args.timeout)
+        elif args.action == "wait-gateway-resolved":
+            wait_gateway_resolved(args.timeout)
 
     except (URLError, HTTPError, TimeoutError, KeyError, ValueError) as error:
         raise SystemExit(f"FAIL: {error}")
