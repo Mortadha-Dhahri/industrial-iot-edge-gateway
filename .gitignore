@@ -50,5 +50,6 @@ ota-agent/device/slots/B/*
 # Gateway runtime PKI credentials
 gateway/pki/
 
-# Gateway runtime PKI credentials
-gateway/pki/
+# Robot Framework demo automation
+demos/robot/.venv/
+demos/robot/results/
