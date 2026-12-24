@@ -46,3 +46,9 @@ ota-server/keys/
 
 # OTA runtime firmware updates
 ota-agent/device/slots/B/*
+
+# Gateway runtime PKI credentials
+gateway/pki/
+
+# Gateway runtime PKI credentials
+gateway/pki/
