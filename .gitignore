@@ -53,3 +53,8 @@ gateway/pki/
 # Robot Framework demo automation
 demos/robot/.venv/
 demos/robot/results/
+
+# Robot Framework generated reports
+/log.html
+/report.html
+/output.xml
